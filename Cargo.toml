@@ -1,0 +1,18 @@
+[package]
+name = "quick-protobuf-integration-tests"
+version = "0.0.0"
+edition = "2018"
+publish = false
+build = "tests/proto3/build.rs"
+
+[[test]]
+name = "proto3_roundtrip"
+path = "tests/proto3/roundtrip.rs"
+
+[dev-dependencies]
+defmt = "0.3"
+heapless = { version = "0.7.16", features = ["defmt-impl"] }
+quick-protobuf = { path = "quick-protobuf" }
+
+[build-dependencies]
+pb-rs = { path = "pb-rs", default-features = false }

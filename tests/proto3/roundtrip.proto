@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+enum State {
+  IDLE = 0;
+  ACTIVE = 1;
+}
+
+message Child {
+  uint32 id = 1;
+}
+
+message Sample {
+  optional int32 count = 1;
+  int32 implicit_count = 2;
+  optional fixed32 flags = 3;
+  optional bool enabled = 4;
+  optional string label = 5 [(vital_options.rust).max_length = 8];
+  optional bytes payload = 6 [(vital_options.rust).max_length = 8];
+  optional State state = 7;
+  Child child = 8;
+  optional Child explicit_child = 9;
+  fixed32 implicit_flags = 10;
+  bool implicit_enabled = 11;
+  string implicit_label = 12 [(vital_options.rust).max_length = 8];
+  bytes implicit_payload = 13 [(vital_options.rust).max_length = 8];
+  State implicit_state = 14;
+}
