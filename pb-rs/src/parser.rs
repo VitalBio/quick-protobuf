@@ -269,7 +269,7 @@ fn message_field(input: &str) -> IResult<&str, Field> {
         )),
         |(freq, typ, (name, number), key_vals)| Field {
             name,
-            frequency: freq.unwrap_or(Frequency::Optional),
+            frequency: freq.unwrap_or(Frequency::Implicit),
             number,
             default: key_vals.iter().find_map(|&(ref k, v)| {
                 if k == "default" {
