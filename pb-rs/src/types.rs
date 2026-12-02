@@ -35,6 +35,7 @@ impl Default for Syntax {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frequency {
+    Implicit,
     Optional,
     Repeated,
     Required,
@@ -375,6 +376,17 @@ impl Field {
         self.default.is_none() || self.default.as_ref().map(|d| &**d) == self.typ.regular_default(desc)
     }
 
+    fn uses_option(&self, desc: &FileDescriptor) -> bool {
+        match self.frequency {
+            Frequency::Implicit | Frequency::Optional => {
+                self.typ.message().is_some()
+                    || (self.default.is_none()
+                        && (self.frequency == Frequency::Optional || desc.syntax == Syntax::Proto2))
+            }
+            Frequency::Repeated | Frequency::Required => false,
+        }
+    }
+
     fn tag(&self) -> u32 {
         tag(self.number as u32, &self.typ, self.packed())
     }
@@ -393,7 +405,7 @@ impl Field {
         write!(w, "    pub {}: ", self.name)?;
         let rust_type = self.typ.rust_type(desc, self.max_length)?;
         match self.frequency {
-            Frequency::Optional if desc.syntax == Syntax::Proto2 && self.default.is_none() || self.typ.message().is_some() => {
+            _ if self.uses_option(desc) => {
                 writeln!(w, "Option<{}>,", rust_type)?
             }
             Frequency::Repeated => writeln!(
@@ -402,7 +414,7 @@ impl Field {
                 rust_type,
                 self.max_length.expect("Required to have a maximum length defined for repeated fields")
             )?,
-            Frequency::Required | Frequency::Optional => writeln!(w, "{},", rust_type)?,
+            Frequency::Required | Frequency::Implicit | Frequency::Optional => writeln!(w, "{},", rust_type)?,
         }
         Ok(())
     }
@@ -419,14 +431,14 @@ impl Field {
         }
         write!(w, "                Ok({}) => ", self.tag())?;
         match self.frequency {
-            Frequency::Optional if desc.syntax == Syntax::Proto2 && self.default.is_none() || self.typ.message().is_some() => {
+            _ if self.uses_option(desc) => {
                 writeln!(w, "msg.{} = Some({}),", name, val)?
             }
             Frequency::Repeated if self.packed() => {
                 writeln!(w, "msg.{} = r.read_packed(bytes, |r, bytes| Ok({}))?,", name, val)?;
             }
             Frequency::Repeated => writeln!(w, "{{ msg.{}.push({}).unwrap(); }},", name, val)?,
-            Frequency::Required | Frequency::Optional => writeln!(w, "msg.{} = {},", name, val)?,
+            Frequency::Required | Frequency::Implicit | Frequency::Optional => writeln!(w, "msg.{} = {},", name, val)?,
         }
         Ok(())
     }
@@ -442,31 +454,16 @@ impl Field {
         }
         let tag_size = sizeof_varint(self.tag());
         match self.frequency {
-            Frequency::Optional if desc.syntax == Syntax::Proto2 || self.typ.message().is_some() => {
-                // TODO this might be incorrect behavior for proto2
-                match self.default.as_ref() {
-                    None => {
-                        write!(w, "self.{}.as_ref().map_or(0, ", self.name)?;
-                        if self.typ.is_fixed_size() {
-                            writeln!(w, "|_| {} + {})", tag_size, self.typ.get_size(""))?;
-                        } else {
-                            writeln!(w, "|m| {} + {})", tag_size, self.typ.get_size("m"))?;
-                        }
-                    }
-                    Some(d) => {
-                        writeln!(
-                            w,
-                            "if self.{} == {} {{ 0 }} else {{ {} + {} }}",
-                            self.name,
-                            d,
-                            tag_size,
-                            self.typ.get_size(&format!("&self.{}", self.name))
-                        )?;
-                    }
+            _ if self.uses_option(desc) => {
+                write!(w, "self.{}.as_ref().map_or(0, ", self.name)?;
+                if self.typ.is_fixed_size() {
+                    writeln!(w, "|_| {} + {})", tag_size, self.typ.get_size(""))?;
+                } else {
+                    writeln!(w, "|m| {} + {})", tag_size, self.typ.get_size("m"))?;
                 }
             }
-            Frequency::Optional => match self.typ {
-                FieldType::Bytes_ => writeln!(
+            Frequency::Implicit | Frequency::Optional => match self.typ {
+                FieldType::Bytes_ if desc.syntax == Syntax::Proto3 => writeln!(
                     w,
                     "if self.{}.is_empty() {{ 0 }} else {{ {} + {} }}",
                     self.name,
@@ -517,30 +514,18 @@ impl Field {
             writeln!(w, "        #[cfg({})]", cfg)?;
         }
         match self.frequency {
-            Frequency::Optional if desc.syntax == Syntax::Proto2 || self.typ.message().is_some() => match self.default.as_ref() {
-                None => {
-                    writeln!(
-                        w,
-                        "        if let Some(ref s) = \
-                             self.{} {{ w.write_with_tag({}, |w| w.{})?; }}",
-                        self.name,
-                        self.tag(),
-                        self.typ.get_write("s")
-                    )?;
-                }
-                Some(d) => {
-                    writeln!(
-                        w,
-                        "        if self.{} != {} {{ w.write_with_tag({}, |w| w.{})?; }}",
-                        self.name,
-                        d,
-                        self.tag(),
-                        self.typ.get_write(&format!("&self.{}", self.name))
-                    )?;
-                }
-            },
-            Frequency::Optional => match self.typ {
-                FieldType::Bytes_ => {
+            _ if self.uses_option(desc) => {
+                writeln!(
+                    w,
+                    "        if let Some(ref s) = \
+                         self.{} {{ w.write_with_tag({}, |w| w.{})?; }}",
+                    self.name,
+                    self.tag(),
+                    self.typ.get_write("s")
+                )?;
+            }
+            Frequency::Implicit | Frequency::Optional => match self.typ {
+                FieldType::Bytes_ if desc.syntax == Syntax::Proto3 => {
                     writeln!(
                         w,
                         "        if !self.{}.is_empty() {{ w.write_with_tag({}, |w| w.{})?; }}",
